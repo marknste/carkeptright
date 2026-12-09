@@ -1,6 +1,6 @@
 {
-  "name": "Car History Book",
-  "short_name": "Car History",
+  "name": "CarKeptRight",
+  "short_name": "CarKeptRight",
   "description": "Track car maintenance, get reminders, and build a resale-ready service history.",
   "start_url": "./",
   "scope": "./",

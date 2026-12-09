@@ -33,7 +33,7 @@ async function sendEmail(to: string, subject: string, html: string) {
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${Deno.env.get("RESEND_API_KEY")}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: Deno.env.get("FROM_EMAIL") || "Car History Book <onboarding@resend.dev>", to, subject, html }),
+    body: JSON.stringify({ from: Deno.env.get("FROM_EMAIL") || "CarKeptRight <onboarding@resend.dev>", to, subject, html }),
   });
   if (!r.ok) throw new Error(`Email failed: ${await r.text()}`);
 }
@@ -74,7 +74,7 @@ function emailHtml(lines: string[]) {
   return `<div style="font-family:system-ui,sans-serif;font-size:16px;line-height:1.5;color:#111">
   <h2 style="margin:0 0 12px">Service reminder</h2>
   <ul>${lines.join("")}</ul>
-  <p><a href="${app}" style="background:#0b5cff;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none;display:inline-block">Open Car History Book</a></p>
+  <p><a href="${app}" style="background:#0b5cff;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none;display:inline-block">Open CarKeptRight</a></p>
   <p style="color:#555;font-size:13px">Mileage-based dates use the last mileage you entered. Update it in the app for better timing.
   You can turn these emails off on the Account page.</p></div>`;
 }
@@ -108,7 +108,7 @@ Deno.serve(async (req) => {
     const { data: prof } = await admin.from("profiles").select("plan,plan_status").eq("id", user.id).single();
     const { lines } = await buildFor(admin, user.id, prof?.plan || "free", true);
     const body = lines.length ? lines : ["<li>Nothing is due in the next 30 days or 500 miles. Nice work!</li>"];
-    await sendEmail(user.email!, "Car History Book: your service reminder", emailHtml(body));
+    await sendEmail(user.email!, "CarKeptRight: your service reminder", emailHtml(body));
     return json({ ok: true, items: lines.length });
   } catch (e) {
     return json({ error: (e as Error).message }, 500);

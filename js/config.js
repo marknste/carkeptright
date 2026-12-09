@@ -2,7 +2,7 @@
 // security rules decide what each signed-in person can see.
 export const SUPABASE_URL = 'REPLACE_SUPABASE_URL';
 export const SUPABASE_ANON_KEY = 'REPLACE_SUPABASE_ANON_KEY';
-export const APP_NAME = 'Car History Book';
+export const APP_NAME = 'CarKeptRight';
 export const APP_VERSION = '1.0.0';
 
 export const PLANS = {

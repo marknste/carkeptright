@@ -1,4 +1,4 @@
--- Car History Book: database setup
+-- CarKeptRight: database setup
 -- Every table has Row Level Security (RLS): each person can only ever see their own rows.
 -- Plan limits (free vs paid) are enforced here in the database, so they cannot be bypassed from the browser.
 

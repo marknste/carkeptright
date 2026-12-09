@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-step setup and redeploy for Car History Book.
+"""One-step setup and redeploy for CarKeptRight.
 
 Reads keys from .secrets.env (never committed), then:
   1. builds the database tables and security rules in Supabase
@@ -21,7 +21,7 @@ PRICES = {  # lookup key: (product, cents, interval)
     "plus_month": ("plus", 399, "month"), "plus_year": ("plus", 2999, "year"),
     "business_month": ("business", 1299, "month"), "business_year": ("business", 11900, "year"),
 }
-PRODUCT_NAMES = {"plus": "Car History Book Plus", "business": "Car History Book Business"}
+PRODUCT_NAMES = {"plus": "CarKeptRight Plus", "business": "CarKeptRight Business"}
 
 
 def load_env():
@@ -44,7 +44,7 @@ def save_env(env):
 
 def http(method, url, headers=None, data=None, form=None, raw=None):
     headers = dict(headers or {})
-    headers.setdefault("User-Agent", "car-history-book-setup")
+    headers.setdefault("User-Agent", "carkeptright-setup")
     body = None
     if data is not None:
         body = json.dumps(data).encode(); headers["Content-Type"] = "application/json"
@@ -134,7 +134,7 @@ def setup_stripe(st, env, fn_base, app_url):
         if pname not in products:
             products[pname] = st.get(f"prices/{ids[next(k for k in PRICES if PRODUCT_NAMES[PRICES[k][0]] == pname)]}")["product"]
     form = {
-        "business_profile[headline]": "Manage your Car History Book subscription",
+        "business_profile[headline]": "Manage your CarKeptRight subscription",
         "features[customer_update][enabled]": "true", "features[customer_update][allowed_updates][]": "email",
         "features[invoice_history][enabled]": "true", "features[payment_method_update][enabled]": "true",
         "features[subscription_cancel][enabled]": "true", "features[subscription_cancel][mode]": "at_period_end",

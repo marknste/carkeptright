@@ -63,7 +63,7 @@ export async function makePdf({ vehicle: v, services, purchases, schedule }, bra
   const pages = doc.internal.getNumberOfPages();
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i); doc.setFontSize(8); doc.setTextColor(110);
-    const foot = `Generated ${new Date().toLocaleDateString()} from owner-entered records${branded ? ' · Made free with Car History Book' : ''} · Page ${i} of ${pages}`;
+    const foot = `Generated ${new Date().toLocaleDateString()} from owner-entered records${branded ? ' · Made free with CarKeptRight' : ''} · Page ${i} of ${pages}`;
     doc.text(foot, 40, doc.internal.pageSize.getHeight() - 24);
   }
   doc.save(`${name.replace(/[^\w]+/g, '-')}-service-history.pdf`);
