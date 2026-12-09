@@ -215,7 +215,13 @@ def main():
 
     print("5. Sign-in settings and app config")
     supa.auth_config({"site_url": app_url, "uri_allow_list": f"{app_url},{app_url}**",
-                      "password_min_length": 8, "mailer_otp_exp": 3600})
+                      "password_min_length": 8, "mailer_otp_exp": 3600,
+                      # Signup and password reset emails go out through Resend.
+                      "smtp_host": "smtp.resend.com", "smtp_port": "465", "smtp_user": "resend",
+                      "smtp_pass": env["RESEND_API_KEY"], "smtp_sender_name": "CarKeptRight",
+                      "smtp_admin_email": env.get("FROM_ADDRESS", "onboarding@resend.dev"),
+                      "mailer_subjects_confirmation": "Confirm your CarKeptRight account",
+                      "mailer_subjects_recovery": "Reset your CarKeptRight password"})
     keys = supa.keys()
     anon = next((k["api_key"] for k in keys if k.get("name") == "anon"), None) or \
            next((k["api_key"] for k in keys if k.get("type") == "publishable"), None)
