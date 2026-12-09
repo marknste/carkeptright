@@ -11,7 +11,8 @@ let session = null, profile = null, recovering = false;
 // ---------- small helpers ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = app) => root.querySelector(sel);
-const today = () => new Date().toISOString().slice(0, 10);
+// Today's date on the person's own clock (not London time), as YYYY-MM-DD.
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const miles = (n) => (n == null || n === '' ? '' : Number(n).toLocaleString() + ' mi');
 const money = (n) => (n == null || n === '' ? '' : '$' + Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const fmtDate = (d) => (d ? new Date(String(d).length === 10 ? d + 'T12:00:00' : d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
@@ -203,8 +204,8 @@ async function viewGarage() {
   const plan = planOf();
   const cards = (vehicles || []).map((v) => {
     const st = (items || []).filter((i) => i.vehicle_id === v.id).map((i) => dueInfo(i, v).status);
-    const over = st.filter((s) => s === 'overdue').length, soon = st.filter((s) => s === 'soon').length;
-    const pill = over ? `<span class="pill overdue">${over} overdue</span>` : soon ? `<span class="pill soon">${soon} due soon</span>` : '<span class="pill ok">All good</span>';
+    const over = st.filter((s) => s === 'overdue').length, soon = st.filter((s) => s === 'soon').length, unk = st.filter((s) => s === 'unknown').length;
+    const pill = over ? `<span class="pill overdue">${over} overdue</span>` : soon ? `<span class="pill soon">${soon} due soon</span>` : unk ? `<span class="pill unknown">${unk} to fill in</span>` : '<span class="pill ok">All good</span>';
     return `<a class="card row" href="#/v/${v.id}"><div class="grow"><b>${esc(vName(v))}</b><div class="muted small">${esc(vFull(v))}${v.current_mileage != null ? ' · ' + miles(v.current_mileage) : ''}</div></div>${pill}</a>`;
   }).join('');
   render(`
@@ -359,19 +360,22 @@ async function viewVehicle(id, tab = 'schedule') {
 
 async function scheduleTab(v) {
   const { data: items } = await sb.from('schedule_items').select('*').eq('vehicle_id', v.id).order('sort');
-  const order = { overdue: 0, soon: 1, ok: 2 };
+  const order = { overdue: 0, soon: 1, unknown: 2, ok: 3 };
   const rows = (items || []).map((i) => ({ i, d: dueInfo(i, v) })).sort((a, b) => order[a.d.status] - order[b.d.status]);
-  const label = { overdue: 'Overdue', soon: 'Due soon', ok: 'OK' };
-  return `<div class="card">${rows.map(({ i, d }) => {
+  const label = { overdue: 'Overdue', soon: 'Due soon', ok: 'OK', unknown: 'Last done?' };
+  const unknown = rows.filter((r) => r.d.status === 'unknown').length;
+  return `${unknown ? `<p class="banner">${unknown} item${unknown > 1 ? 's' : ''} need${unknown > 1 ? '' : 's'} a "last done" date. Tap one and enter roughly when it was last done (a guess is fine), or tap Log it if you just had it done.</p>` : ''}
+  <div class="card">${rows.map(({ i, d }) => {
     const due = [d.dueMiles ? miles(d.dueMiles) : '', d.dueDate ? fmtDate(d.dueDate.toISOString().slice(0, 10)) : ''].filter(Boolean).join(' or ');
     const last = i.last_done_date ? `Last done ${fmtDate(i.last_done_date)}${i.last_done_mileage ? ' at ' + miles(i.last_done_mileage) : ''}` : 'Not logged yet';
+    const line = d.status === 'unknown' ? `Every ${[i.interval_miles ? miles(i.interval_miles) : '', i.interval_months ? i.interval_months + ' months' : ''].filter(Boolean).join(' or ')}<br>Tap to add when it was last done` : `Due ${esc(due)}<br>${esc(last)}`;
     return `<div class="item"><a class="grow" href="#/v/${v.id}/item/${i.id}" style="color:inherit;text-decoration:none"><b>${esc(i.name)}</b>
-      <span class="small muted">Due ${esc(due)}<br>${esc(last)}</span></a>
+      <span class="small muted">${line}</span></a>
       <div style="text-align:right"><span class="pill ${d.status}">${label[d.status]}</span><br>
       <a class="btn small secondary" style="margin-top:6px" href="#/v/${v.id}/service/new?item=${i.id}">Log it</a></div></div>`;
   }).join('') || '<p class="muted">No schedule items.</p>'}</div>
   <a class="btn secondary" href="#/v/${v.id}/item/new">+ Add a custom item</a>
-  <p class="hint">Schedules follow typical manufacturer intervals for your brand, year and engine type. Tap any item to change its interval to match your owner's manual. "Not logged yet" items count from the day you got the car.</p>`;
+  <p class="hint">Schedules follow typical manufacturer intervals for your brand, year and engine type. Tap any item to change its interval to match your owner's manual.</p>`;
 }
 
 async function historyTab(v) {
@@ -385,7 +389,7 @@ async function historyTab(v) {
   const total = (data || []).reduce((a, s) => a + Number(s.cost || 0), 0);
   return `<a class="btn" href="#/v/${v.id}/service/new">+ Log a service</a><p></p>
     <div class="card">${rows.join('') || '<p class="muted">No services logged yet. Add past services too: a complete history helps at resale.</p>'}</div>
-    ${data?.length ? `<p class="muted center">${data.length} services · ${money(total)} total</p>` : ''}`;
+    ${data?.length ? `<p class="muted center">${data.length} service${data.length === 1 ? '' : 's'} · ${money(total)} total</p>` : ''}`;
 }
 
 function warrantyStatus(p) {

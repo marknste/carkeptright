@@ -24,6 +24,8 @@ function dueInfo(item: any, v: any) {
   const milesLeft = dueMiles != null && v.current_mileage != null ? dueMiles - v.current_mileage : null;
   const overdue = (daysLeft != null && daysLeft < 0) || (milesLeft != null && milesLeft < 0);
   const soon = !overdue && ((daysLeft != null && daysLeft <= SOON_DAYS) || (milesLeft != null && milesLeft <= SOON_MILES));
+  // Never logged and already past due: the app asks the owner when it was last done instead of emailing.
+  if (overdue && !item.last_done_date && item.last_done_mileage == null) return { overdue: false, soon: false, dueDate, dueMiles, key: "" };
   return { overdue, soon, dueDate, dueMiles, key: `${item.id}:${baseDate}:${baseMiles}` };
 }
 

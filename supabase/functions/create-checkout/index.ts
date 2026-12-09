@@ -39,7 +39,8 @@ Deno.serve(async (req) => {
       customer = c.id;
       await admin.from("profiles").update({ stripe_customer_id: customer }).eq("id", user.id);
     }
-    if (profile?.stripe_subscription_id && ["active", "trialing", "past_due"].includes(profile.plan_status)) {
+    // Never let someone with a live paid plan start a second subscription (no double billing).
+    if (profile && (profile.stripe_subscription_id || profile.plan !== "free") && ["active", "trialing", "past_due"].includes(profile.plan_status)) {
       return json({ error: "You already have a subscription. Use Manage billing to change it." }, 400);
     }
     const app = Deno.env.get("APP_URL")!;

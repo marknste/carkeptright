@@ -63,5 +63,8 @@ export function dueInfo(item, v) {
   const milesLeft = dueMiles != null && v.current_mileage != null ? dueMiles - v.current_mileage : null;
   const overdue = (daysLeft != null && daysLeft < 0) || (milesLeft != null && milesLeft < 0);
   const soon = !overdue && ((daysLeft != null && daysLeft <= SOON_DAYS) || (milesLeft != null && milesLeft <= SOON_MILES));
-  return { status: overdue ? 'overdue' : soon ? 'soon' : 'ok', dueDate, dueMiles, daysLeft, milesLeft, neverLogged: !item.last_done_date };
+  const neverLogged = !item.last_done_date && item.last_done_mileage == null;
+  // If it has never been logged and would already be overdue, we don't really know, so ask instead of nagging.
+  const status = overdue && neverLogged ? 'unknown' : overdue ? 'overdue' : soon ? 'soon' : 'ok';
+  return { status, dueDate, dueMiles, daysLeft, milesLeft, neverLogged };
 }

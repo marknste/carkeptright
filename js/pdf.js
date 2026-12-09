@@ -31,7 +31,7 @@ export async function makePdf({ vehicle: v, services, purchases, schedule }, bra
     ['Vehicle', name], ['VIN', v.vin || 'Not provided'], ['Engine type', v.fuel_type || ''],
     ['Current mileage', v.current_mileage != null ? `${mi(v.current_mileage)} mi` : ''],
     ['Owned since', v.purchase_date ? `${d(v.purchase_date)}${v.purchase_mileage != null ? ` at ${mi(v.purchase_mileage)} mi` : ''}` : ''],
-    ['Records', `${services.length} services, ${purchases.length} purchases, ${money(total)} total`],
+    ['Records', `${services.length} service${services.length === 1 ? '' : 's'}, ${purchases.length} purchase${purchases.length === 1 ? '' : 's'}, ${money(total)} total`],
   ];
   doc.autoTable({ startY: 100, body: facts, theme: 'plain', styles: { fontSize: 11, cellPadding: 3 }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 120 } } });
 
