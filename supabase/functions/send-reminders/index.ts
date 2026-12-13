@@ -14,19 +14,22 @@ const SOON_MILES = 500, SOON_DAYS = 30, REPEAT_DAYS = 14;
 
 function addMonths(d: Date, m: number) { const x = new Date(d); x.setMonth(x.getMonth() + m); return x; }
 
-// Same rules as the app: count from the last time it was done, or from when you got the car.
+// Same rules as the app: your own target wins over the standard one, and count from the last time it was done.
+// Never logged: the app asks "Last done?" instead of guessing, so no email.
 function dueInfo(item: any, v: any) {
-  const baseDate = item.last_done_date || v.purchase_date || v.created_at?.slice(0, 10);
-  const baseMiles = item.last_done_mileage ?? v.purchase_mileage ?? v.current_mileage ?? 0;
-  const dueDate = item.interval_months && baseDate ? addMonths(new Date(baseDate), item.interval_months) : null;
-  const dueMiles = item.interval_miles ? baseMiles + item.interval_miles : null;
+  if (!item.last_done_date && item.last_done_mileage == null) return { overdue: false, soon: false, dueDate: null, dueMiles: null, key: "" };
+  const custom = item.custom_miles != null || item.custom_months != null;
+  const iMiles = custom ? item.custom_miles : item.interval_miles;
+  const iMonths = custom ? item.custom_months : item.interval_months;
+  const baseDate = item.last_done_date;
+  const baseMiles = item.last_done_mileage;
+  const dueDate = iMonths && baseDate ? addMonths(new Date(baseDate), iMonths) : null;
+  const dueMiles = iMiles && baseMiles != null ? baseMiles + iMiles : null;
   const daysLeft = dueDate ? Math.round((dueDate.getTime() - Date.now()) / 864e5) : null;
   const milesLeft = dueMiles != null && v.current_mileage != null ? dueMiles - v.current_mileage : null;
   const overdue = (daysLeft != null && daysLeft < 0) || (milesLeft != null && milesLeft < 0);
   const soon = !overdue && ((daysLeft != null && daysLeft <= SOON_DAYS) || (milesLeft != null && milesLeft <= SOON_MILES));
-  // Never logged and already past due: the app asks the owner when it was last done instead of emailing.
-  if (overdue && !item.last_done_date && item.last_done_mileage == null) return { overdue: false, soon: false, dueDate, dueMiles, key: "" };
-  return { overdue, soon, dueDate, dueMiles, key: `${item.id}:${baseDate}:${baseMiles}` };
+  return { overdue, soon, dueDate, dueMiles, key: `${item.id}:${baseDate}:${baseMiles}:${iMiles}:${iMonths}` };
 }
 
 const esc = (s: string) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
@@ -40,9 +43,34 @@ async function sendEmail(to: string, subject: string, html: string) {
   if (!r.ok) throw new Error(`Email failed: ${await r.text()}`);
 }
 
-async function buildFor(admin: any, userId: string, plan: string, force: boolean) {
-  const { data: vehicles } = await admin.from("vehicles").select("*").eq("user_id", userId);
-  const { data: items } = await admin.from("schedule_items").select("*").eq("user_id", userId);
+// Paid plans that count (same rule as the database's plan_of).
+const paid = (p: any) => p && p.plan !== "free" && ["active", "trialing", "past_due"].includes(p.plan_status);
+
+// Cars this person gets reminders for: their own, plus cars shared with them at Add or Manage on a paid owner's plan.
+async function carsFor(admin: any, userId: string, email: string) {
+  const { data: own } = await admin.from("vehicles").select("*").eq("user_id", userId);
+  const cars = [...(own || [])];
+  if (email) {
+    const { data: acc } = await admin.from("vehicle_access").select("vehicle_id,owner_id")
+      .eq("email", email.toLowerCase()).in("level", ["add", "manage"]);
+    const owners = [...new Set((acc || []).map((a: any) => a.owner_id))];
+    if (owners.length) {
+      const { data: profs } = await admin.from("profiles").select("id,plan,plan_status").in("id", owners);
+      const ok = new Set((profs || []).filter(paid).map((p: any) => p.id));
+      const ids = (acc || []).filter((a: any) => ok.has(a.owner_id)).map((a: any) => a.vehicle_id);
+      if (ids.length) {
+        const { data: shared } = await admin.from("vehicles").select("*").in("id", ids);
+        for (const v of shared || []) if (!cars.some((c) => c.id === v.id)) cars.push(v);
+      }
+    }
+  }
+  return cars;
+}
+
+async function buildFor(admin: any, userId: string, email: string, plan: string, force: boolean) {
+  const vehicles = await carsFor(admin, userId, email);
+  const ids = vehicles.map((v: any) => v.id);
+  const { data: items } = ids.length ? await admin.from("schedule_items").select("*").in("vehicle_id", ids) : { data: [] };
   const { data: sent } = await admin.from("reminder_log").select("item_key,sent_at").eq("user_id", userId)
     .gte("sent_at", new Date(Date.now() - REPEAT_DAYS * 864e5).toISOString());
   const recent = new Set((sent || []).map((r: any) => r.item_key));
@@ -91,8 +119,8 @@ Deno.serve(async (req) => {
       const { data: people } = await admin.from("profiles").select("id,email,plan,plan_status").eq("reminder_email", true);
       let sent = 0;
       for (const p of people || []) {
-        const plan = p.plan !== "free" && ["active", "trialing", "past_due"].includes(p.plan_status) ? p.plan : "free";
-        const { lines, keys } = await buildFor(admin, p.id, plan, false);
+        const plan = paid(p) ? p.plan : "free";
+        const { lines, keys } = await buildFor(admin, p.id, p.email, plan, false);
         if (!lines.length || !p.email) continue;
         try {
           await sendEmail(p.email, `Car service due: ${lines.length} item${lines.length > 1 ? "s" : ""}`, emailHtml(lines));
@@ -108,7 +136,7 @@ Deno.serve(async (req) => {
     const { data: { user } } = await admin.auth.getUser(jwt);
     if (!user) return json({ error: "Please sign in again." }, 401);
     const { data: prof } = await admin.from("profiles").select("plan,plan_status").eq("id", user.id).single();
-    const { lines } = await buildFor(admin, user.id, prof?.plan || "free", true);
+    const { lines } = await buildFor(admin, user.id, user.email || "", paid(prof) ? prof.plan : "free", true);
     const body = lines.length ? lines : ["<li>Nothing is due in the next 30 days or 500 miles. Nice work!</li>"];
     await sendEmail(user.email!, "CarKeptRight: your service reminder", emailHtml(body));
     return json({ ok: true, items: lines.length });

@@ -11,12 +11,13 @@ Reads keys from .secrets.env (never committed), then:
 Safe to run again: it reuses what already exists.
 Usage: python3 scripts/setup.py            (everything)
        python3 scripts/setup.py functions  (just re-upload server functions)
+       python3 scripts/setup.py db         (just apply the database files in supabase/migrations, in order)
 """
 import json, os, secrets, sys, uuid, urllib.request, urllib.parse, urllib.error
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV_FILE = os.path.join(ROOT, ".secrets.env")
-FUNCTIONS = ["create-checkout", "customer-portal", "stripe-webhook", "share-report", "send-reminders", "delete-account"]
+FUNCTIONS = ["create-checkout", "customer-portal", "stripe-webhook", "share-report", "send-reminders", "delete-account", "ai-scan"]
 PRICES = {  # lookup key: (product, cents, interval)
     "plus_month": ("plus", 399, "month"), "plus_year": ("plus", 2999, "year"),
     "business_month": ("business", 1299, "month"), "business_year": ("business", 11900, "year"),
@@ -170,22 +171,33 @@ def setup_stripe(st, env, fn_base, app_url):
     print("  webhook created")
 
 
+def apply_migrations(supa):
+    folder = os.path.join(ROOT, "supabase", "migrations")
+    for name in sorted(f for f in os.listdir(folder) if f.endswith(".sql")):
+        supa.sql(open(os.path.join(folder, name)).read())
+        print(f"  applied {name}")
+
+
 def main():
     env = load_env()
-    need = ["SUPABASE_ACCESS_TOKEN", "SUPABASE_PROJECT_REF", "STRIPE_SECRET_KEY", "RESEND_API_KEY", "APP_URL"]
+    need = ["SUPABASE_ACCESS_TOKEN", "SUPABASE_PROJECT_REF"]
+    if not (len(sys.argv) > 1 and sys.argv[1] == "db"):
+        need += ["STRIPE_SECRET_KEY", "RESEND_API_KEY", "APP_URL"]
     missing = [k for k in need if not env.get(k)]
     if missing:
         raise SystemExit(f"Missing in .secrets.env: {', '.join(missing)}")
     supa = Supa(env["SUPABASE_ACCESS_TOKEN"], env["SUPABASE_PROJECT_REF"])
     project_url = f"https://{supa.ref}.supabase.co"
     fn_base = f"{project_url}/functions/v1"
-    app_url = env["APP_URL"]
+    app_url = env.get("APP_URL", "")
     only_functions = len(sys.argv) > 1 and sys.argv[1] == "functions"
 
     if not only_functions:
         print("1. Database")
-        supa.sql(open(os.path.join(ROOT, "supabase", "migrations", "001_init.sql")).read())
+        apply_migrations(supa)
         print("  tables, security rules and plan limits ready")
+        if len(sys.argv) > 1 and sys.argv[1] == "db":
+            return
 
         print("2. Stripe (test mode)")
         setup_stripe(Stripe(env["STRIPE_SECRET_KEY"]), env, fn_base, app_url)
@@ -195,7 +207,8 @@ def main():
 
     print("3. Server secrets and functions")
     keep = ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "RESEND_API_KEY", "APP_URL", "CRON_SECRET",
-            "PRICE_PLUS_MONTH", "PRICE_PLUS_YEAR", "PRICE_BUSINESS_MONTH", "PRICE_BUSINESS_YEAR", "FROM_EMAIL"]
+            "PRICE_PLUS_MONTH", "PRICE_PLUS_YEAR", "PRICE_BUSINESS_MONTH", "PRICE_BUSINESS_YEAR", "FROM_EMAIL",
+            "ANTHROPIC_API_KEY", "AI_SCAN_MONTHLY_CAP"]
     supa.set_secrets({k: env[k] for k in keep if env.get(k)})
     for name in FUNCTIONS:
         supa.deploy(name); print(f"  uploaded {name}")

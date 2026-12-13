@@ -85,6 +85,11 @@ try:
     check("free plan allows 3 purchases", s == 201, r)
     s, r = rest("POST", "purchases", A, {"vehicle_id": vid, "description": "Item 4", "date": "2024-05-01"})
     check("free plan blocks a 4th purchase", s >= 400 and "PLAN_LIMIT" in json.dumps(r), r)
+    scan_img = "iVBORw0KGgo" + "A" * 200
+    s, r = call("POST", f"{BASE}/functions/v1/ai-scan", A, {"vehicle_id": vid, "kind": "receipt", "image": scan_img, "media_type": "image/png"})
+    check("free plan: the server refuses AI scans", s == 402 and "PLAN_LIMIT" in json.dumps(r), r)
+    s, r = call("POST", f"{BASE}/functions/v1/ai-scan", B, {"vehicle_id": vid, "kind": "receipt", "image": scan_img})
+    check("a stranger cannot scan for someone else's car", s == 404, r)
 
     png = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000")
     s, r = call("POST", f"{BASE}/storage/v1/object/receipts/{ida}/{vid}/t.png", A, raw=png, ctype="image/png")
@@ -123,6 +128,102 @@ try:
     if reminder_email:
         s, r = call("POST", f"{BASE}/functions/v1/send-reminders", A, {"test": True})
         check(f"test reminder email sent to {reminder_email}", s == 200 and r.get("ok"), r)
+
+    # ---------- Redesign: own targets, logging, undo, fill ups ----------
+    oil = items[0]["id"]
+    s, r = rest("PATCH", f"schedule_items?id=eq.{oil}", A, {"custom_miles": 5000})
+    check("owner can set their own target", s == 200 and r[0]["custom_miles"] == 5000, r)
+    s, r = rest("PATCH", f"schedule_items?id=eq.{oil}", A, {"custom_miles": None, "custom_months": None})
+    check("owner can go back to standard", s == 200 and r[0]["custom_miles"] is None, r)
+    s, svc = rest("POST", "services", A, {"vehicle_id": vid, "date": "2026-11-01", "title": "Oil and filter change", "mileage": 43000, "schedule_item_ids": [oil]})
+    check("logging a service saves", s == 201, svc)
+    s, it = rest("GET", f"schedule_items?id=eq.{oil}", A); s, car = rest("GET", f"vehicles?id=eq.{vid}", A)
+    check("logging marks the item done and moves the odometer", it[0]["last_done_date"] == "2026-11-01" and it[0]["last_done_mileage"] == 43000 and car[0]["current_mileage"] == 43000, (it, car))
+    rest("DELETE", f"services?id=eq.{svc[0]['id']}", A)
+    s, it = rest("GET", f"schedule_items?id=eq.{oil}", A); s, car = rest("GET", f"vehicles?id=eq.{vid}", A)
+    check("undo puts the item and odometer back", it[0]["last_done_date"] is None and car[0]["current_mileage"] == 42000, (it, car))
+    s, r = rest("POST", "services", A, {"vehicle_id": vid, "date": "2026-11-02", "title": "Wipers", "mileage": 100})
+    s2, car = rest("GET", f"vehicles?id=eq.{vid}", A)
+    check("a lower odometer is allowed but never lowers the car", s == 201 and car[0]["current_mileage"] == 42000, (r, car))
+    s, f1 = rest("POST", "fuel_logs", A, {"vehicle_id": vid, "date": "2026-11-03", "odometer": 42300, "gallons": 10, "price_per_gallon": 3.1, "total_cost": 31})
+    s2, car = rest("GET", f"vehicles?id=eq.{vid}", A)
+    check("a fill up saves and moves the odometer", s == 201 and car[0]["current_mileage"] == 42300, (f1, car))
+    rest("DELETE", f"fuel_logs?id=eq.{f1[0]['id']}", A)
+    s2, car = rest("GET", f"vehicles?id=eq.{vid}", A)
+    check("deleting a fill up puts the odometer back", car[0]["current_mileage"] == 42000, car)
+
+    # ---------- Family access (A is on Plus here) ----------
+    fam = {}
+    for lvl in ("view", "add", "manage", "none"):
+        em = f"test-{lvl}-{secrets.token_hex(4)}@example.com"
+        uid, h = make_user(em); fam[lvl] = (uid, h, em)
+    V, AD, M, N = fam["view"][1], fam["add"][1], fam["manage"][1], fam["none"][1]
+    for lvl in ("view", "add", "manage"):
+        s, r = rest("POST", "vehicle_access", A, {"vehicle_id": vid, "email": fam[lvl][2].upper(), "level": lvl})
+        check(f"owner can grant {lvl}", s == 201, r)
+    s, r = rest("POST", "vehicle_access", M, {"vehicle_id": vid, "email": fam["none"][2], "level": "view"})
+    check("Manage cannot grant access (only the owner)", s >= 400, r)
+    s, r = rest("POST", "fuel_logs", A, {"vehicle_id": vid, "date": "2026-11-05", "odometer": 42100, "gallons": 9})
+    owner_fuel = r[0]["id"]
+
+    for name, h in (("vehicles", N), ("schedule_items", N), ("services", N), ("fuel_logs", N), ("vehicle_access", N)):
+        s, r = rest("GET", f"{name}?vehicle_id=eq.{vid}" if name != "vehicles" else f"vehicles?id=eq.{vid}", h)
+        check(f"None sees nothing in {name}", s == 200 and r == [], r)
+    s, r = call("POST", f"{BASE}/storage/v1/object/sign/receipts/{ida}/{vid}/t.png", N, {"expiresIn": 60})
+    check("None cannot open the car's receipts", s >= 400, r)
+
+    s, r = rest("GET", f"vehicles?id=eq.{vid}", V)
+    check("View sees the car", s == 200 and len(r) == 1, r)
+    s, r = rest("POST", "fuel_logs", V, {"vehicle_id": vid, "date": "2026-11-06", "odometer": 42200, "gallons": 9})
+    check("View cannot log a fill up", s >= 400, r)
+    s, r = rest("PATCH", f"vehicles?id=eq.{vid}", V, {"nickname": "nope"})
+    check("View cannot edit the car", r in ([], ""), r)
+    s, r = call("POST", f"{BASE}/storage/v1/object/sign/receipts/{ida}/{vid}/t.png", V, {"expiresIn": 60})
+    check("View can open the car's receipts", s == 200, r)
+
+    s, r = rest("POST", "fuel_logs", AD, {"vehicle_id": vid, "date": "2026-11-07", "odometer": 42500, "gallons": 9.5})
+    check("Add can log a fill up (kept on the owner's car)", s == 201 and r[0]["user_id"] == ida and r[0]["created_by"] == fam["add"][0], r)
+    add_fuel = r[0]["id"]
+    s, r = rest("POST", "services", AD, {"vehicle_id": vid, "date": "2026-11-07", "title": "Tire rotation", "mileage": 42500})
+    check("Add can log a service", s == 201, r)
+    s, r = rest("PATCH", f"fuel_logs?id=eq.{add_fuel}", AD, {"notes": "mine"})
+    check("Add can edit their own entry", s == 200 and len(r) == 1, r)
+    s, r = rest("PATCH", f"fuel_logs?id=eq.{owner_fuel}", AD, {"notes": "not mine"})
+    check("Add cannot edit someone else's entry", r == [], r)
+    s, r = rest("DELETE", f"fuel_logs?id=eq.{owner_fuel}", AD)
+    check("Add cannot delete someone else's entry", r == [], r)
+    s, r = rest("PATCH", f"schedule_items?id=eq.{oil}", AD, {"custom_miles": 3000})
+    check("Add cannot change targets", r == [], r)
+    s, r = call("POST", f"{BASE}/storage/v1/object/receipts/{ida}/{vid}/add.png", AD, raw=png, ctype="image/png")
+    check("Add can attach a receipt photo", s == 200, r)
+    s, r = call("POST", f"{BASE}/functions/v1/ai-scan", AD, {"vehicle_id": vid, "kind": "manual", "image": scan_img})
+    check("Add cannot scan an owner's manual (changes targets)", s == 403, r)
+
+    s, r = rest("PATCH", f"schedule_items?id=eq.{oil}", M, {"custom_miles": 5000})
+    check("Manage can change targets", s == 200 and len(r) == 1, r)
+    s, r = rest("PATCH", f"vehicles?id=eq.{vid}", M, {"nickname": "Family car", "user_id": fam["manage"][0]})
+    check("Manage can edit car details but not take the car", s == 200 and r[0]["nickname"] == "Family car" and r[0]["user_id"] == ida, r)
+    s, r = rest("DELETE", f"vehicles?id=eq.{vid}", M)
+    check("Manage cannot delete the car", r == [], r)
+
+    s, r = rest("DELETE", f"vehicle_access?vehicle_id=eq.{vid}&email=eq.{fam['add'][2]}", A)
+    s, r = rest("GET", f"fuel_logs?vehicle_id=eq.{vid}", AD)
+    check("removed access sees nothing", r == [], r)
+    s, r = rest("GET", f"fuel_logs?id=eq.{add_fuel}", A)
+    check("removed person's past entries stay on the car", len(r) == 1, r)
+    s, r = rest("POST", "vehicle_access", B, {"vehicle_id": vid, "email": "x@example.com", "level": "view"})
+    check("a stranger cannot grant access to someone else's car", s >= 400, r)
+    s, r = call("POST", f"{BASE}/rest/v1/rpc/my_cars", V, {})
+    check("family member's car list shows their level and the owner's plan", s == 200 and r and r[0]["level"] == "view" and r[0]["plan"] == "plus", r)
+    s, r = call("POST", f"{BASE}/functions/v1/ai-scan", V, {"vehicle_id": vid, "kind": "receipt", "image": scan_img})
+    check("View cannot use AI scans", s == 403, r)
+    s, r = call("POST", f"{BASE}/functions/v1/ai-scan", A, {"vehicle_id": vid, "kind": "receipt", "image": scan_img, "media_type": "image/png"})
+    check("Premium scan reaches the reader (no key yet gives a clear message)", (s == 503 and "Type it in" in json.dumps(r)) or (s == 200 and ("unreadable" in r or r.get("ok"))), r)
+    for lvl in fam:
+        s, r = call("POST", f"{BASE}/functions/v1/delete-account", fam[lvl][1], {})
+        check(f"family test account ({lvl}) deleted", s == 200, r)
+    s, r = rest("GET", f"fuel_logs?id=eq.{add_fuel}", A)
+    check("entries survive the family member deleting their account", len(r) == 1 and r[0]["created_by"] is None, r)
 finally:
     for uid, h in ((ida, A), (idb, B)):
         s, r = call("POST", f"{BASE}/functions/v1/delete-account", h, {})

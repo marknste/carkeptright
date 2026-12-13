@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CarKeptRight logic checks</title>
+<style>body{font:14px/1.5 system-ui;background:#0B0E14;color:#F4F6FB;padding:16px}.f{color:#F87171}.p{color:#34D399}</style></head>
+<body><h1>Logic checks</h1><pre id="out"></pre>
+<script type="module">
+// Open http://localhost:8000/tests/logic.html to run. Checks the pass or fail rules in spec/SPEC.md
+// that are pure maths (no database needed).
+import { dueInfo, statusText, intervals, tireInfo, warrantyInfo, mpgByFill, mpgFor, avgMpg } from '../js/schedule.js';
+import { buildSchedule } from '../js/schedule.js';
+import { parseCsv, guessColumns, importKey } from '../js/importer.js';
+
+const out = document.getElementById('out'); let pass = 0, fail = 0;
+const check = (name, ok, detail = '') => { ok ? pass++ : fail++; out.innerHTML += `<span class="${ok ? 'p' : 'f'}">${ok ? 'PASS' : 'FAIL'}</span> ${name}${ok ? '' : '  ' + JSON.stringify(detail)}\n`; };
+const NOW = new Date('2026-12-12T12:00:00').getTime();
+const daysAgo = (n) => new Date(NOW - n * 864e5).toISOString().slice(0, 10);
+const car = { current_mileage: 41300 };
+const oil = { interval_miles: 7500, interval_months: 12, last_done_date: daysAgo(100), last_done_mileage: 36800 };
+
+// 2. Due cards
+let d = dueInfo({ ...oil, interval_miles: 5000 }, car, NOW);
+check('500 mi left is due soon', d.status === 'soon' && d.milesLeft === 500, d);
+d = dueInfo({ ...oil, interval_miles: 5001 }, car, NOW);
+check('501 mi left (and months away) is OK', d.status === 'ok', d);
+d = dueInfo({ ...oil, interval_miles: 50000, interval_months: 12, last_done_date: daysAgo(335) }, car, NOW);
+check('30 days left is due soon', d.status === 'soon' && d.daysLeft === 30, d);
+d = dueInfo({ ...oil, interval_miles: 50000, interval_months: 12, last_done_date: daysAgo(334) }, car, NOW);
+check('31 days left is OK', d.status === 'ok', d);
+d = dueInfo({ ...oil, interval_miles: 50000, last_done_date: daysAgo(400) }, car, NOW);
+check('past the date (miles fine) is overdue', d.status === 'overdue', d);
+d = dueInfo({ ...oil, last_done_mileage: 30000 }, car, NOW);
+check('past the miles (date fine) is overdue', d.status === 'overdue', d);
+d = dueInfo({ interval_miles: 7500, interval_months: 12 }, { current_mileage: 200000 }, NOW);
+check('never logged says "Last done?", not Overdue', d.status === 'unknown' && statusText(d) === 'Last done?', d);
+check('status always has words', ['Overdue', 'Due soon'].includes(statusText(dueInfo({ ...oil, last_done_mileage: 30000 }, car, NOW))) && statusText(dueInfo({ ...oil, interval_miles: 5000 }, car, NOW)) === 'Due soon');
+d = dueInfo(oil, car, NOW);
+check('next due shows both miles and date', d.dueMiles === 44300 && d.dueDate instanceof Date, d);
+
+// 3. Own targets
+const mine = { ...oil, custom_miles: 5000, custom_months: 12 };
+d = dueInfo(mine, car, NOW);
+check('own target 5,000 mi moves the due point to 41,800', d.dueMiles === 41800 && d.custom === true, d);
+const back = { ...mine, custom_miles: null, custom_months: null };
+d = dueInfo(back, car, NOW);
+check('back to standard returns to 44,300', d.dueMiles === 44300 && d.custom === false && intervals(back).miles === 7500, d);
+
+// 8. Tire life
+let t = tireInfo({ tire_installed_miles: 40000, tire_rated_miles: 60000, current_mileage: 41300 });
+check('60,000 rated tires put on at 40,000 are due at 100,000', t.dueAt === 100000 && t.left === 58700, t);
+
+// 10. Factory warranty
+const wDate = (n) => new Date(NOW + n * 864e5).toISOString().slice(0, 10);
+check('warranty 90 days out warns', warrantyInfo({ warranty_end: wDate(90) }, NOW).status === 'soon');
+check('warranty 91 days out is fine', warrantyInfo({ warranty_end: wDate(91) }, NOW).status === 'ok');
+check('warranty 3,000 mi left warns', warrantyInfo({ warranty_miles: 60000, current_mileage: 57000 }, NOW).status === 'soon');
+check('warranty 3,001 mi left is fine', warrantyInfo({ warranty_miles: 60000, current_mileage: 56999 }, NOW).status === 'ok');
+check('warranty past miles has ended', warrantyInfo({ warranty_miles: 60000, current_mileage: 61000, warranty_end: wDate(500) }, NOW).status === 'ended');
+
+// 5. MPG
+const fills = [{ id: 'a', odometer: 41000, gallons: 10 }, { id: 'b', odometer: 41300, gallons: 7.5 }, { id: 'c', odometer: 41512, gallons: 5.2 }];
+const m = mpgByFill(fills);
+check('first fill shows no MPG', m.get('a') === null, [...m]);
+check('MPG = miles since last fill / gallons', m.get('b') === 40 && m.get('c') === 40.8, [...m]);
+check('new fill MPG preview', mpgFor(41512, 5.2, fills.slice(0, 2)) === 40.8 && mpgFor(100, 5, []) === null);
+check('average MPG over all tanks after the first', avgMpg(fills) === Math.round((512 / 12.7) * 10) / 10, avgMpg(fills));
+
+// Electric cars: no oil items
+check('electric cars get no oil items', !buildSchedule({ make: 'Tesla', year: 2022, fuel_type: 'electric' }).some((i) => /oil/i.test(i.name)));
+
+// 14. Sheet import
+const csv = 'Car,Date,Mileage,Service,Cost,Shop\nSonata,1/5/2026,"36,800",Oil change and tire rotation,"$62.00",Quick Lube\nOdyssey,2026-02-01,86600,Gas,40.10,\n';
+const rows = parseCsv(csv);
+check('CSV with quotes and commas parses', rows.length === 3 && rows[1][2] === '36,800' && rows[1][4] === '$62.00', rows);
+const g = guessColumns(rows[0]);
+check('columns are guessed from headers', g.car === 0 && g.date === 1 && g.mileage === 2 && g.title === 3 && g.cost === 4 && g.shop === 5, g);
+check('the same row gives the same import key', importKey(['Sonata', '1/5/2026', '36800', 'Oil']) === importKey(['Sonata', '1/5/2026', '36800', 'Oil']) && importKey(['a']) !== importKey(['b']));
+
+out.innerHTML += `\n${pass} of ${pass + fail} checks passed`;
+document.title = fail ? `FAIL ${fail}` : `PASS ${pass}`;
+</script></body></html>
